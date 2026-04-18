@@ -1,0 +1,245 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum Role {
+  ADMIN
+  TEACHER
+  STUDENT
+}
+
+enum SessionStatus {
+  CREATED
+  STARTED
+  STOPPED
+}
+
+enum AttendanceStatus {
+  PRESENT
+  ABSENT
+  PROXY
+}
+
+enum AuditAction {
+  LOGIN
+  LOGIN_FAILED
+  SIGNUP
+  ROLE_CHANGE
+  ATTENDANCE_CORRECTION
+  ASSIGNMENT_GRADED
+  MARKS_PUBLISHED
+  MARKS_REOPENED
+  BATCH_CREATED
+  SESSION_CREATED
+  SESSION_STARTED
+  SESSION_STOPPED
+  EXAM_CREATED
+  ASSIGNMENT_CREATED
+}
+
+model User {
+  id                String   @id @default(uuid())
+  fullName          String
+  email             String   @unique
+  enrollmentNumber  String   @unique
+  passwordHash      String
+  role              Role     @default(STUDENT)
+  isLocked          Boolean  @default(false)
+  failedAttempts    Int      @default(0)
+  lockedUntil       DateTime?
+  createdAt         DateTime @default(now())
+  updatedAt         DateTime @updatedAt
+
+  refreshTokens     RefreshToken[]
+  batchEnrollments  BatchEnrollment[]
+  createdBatches    Batch[]              @relation("BatchCreator")
+  teacherSessions   AttendanceSession[]  @relation("SessionTeacher")
+  attendanceRecords AttendanceRecord[]   @relation("StudentAttendance")
+  corrections       AttendanceRecord[]   @relation("CorrectionTeacher")
+  teacherAssignments Assignment[]        @relation("AssignmentTeacher")
+  submissions       AssignmentSubmission[] @relation("SubmissionStudent")
+  gradedSubmissions AssignmentSubmission[] @relation("SubmissionGrader")
+  teacherExams      Exam[]               @relation("ExamTeacher")
+  examMarks         ExamMark[]           @relation("StudentExamMark")
+  auditLogs         AuditLog[]
+
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String    @id @default(uuid())
+  token     String    @unique
+  userId    String
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model Batch {
+  id          String   @id @default(uuid())
+  name        String
+  year        Int
+  semester    Int
+  createdById String
+  createdBy   User     @relation("BatchCreator", fields: [createdById], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  enrollments BatchEnrollment[]
+  sessions    AttendanceSession[]
+  assignments Assignment[]
+  exams       Exam[]
+
+  @@unique([name, year, semester])
+  @@map("batches")
+}
+
+model BatchEnrollment {
+  id        String   @id @default(uuid())
+  userId    String
+  user      User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+  batchId   String
+  batch     Batch    @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  createdAt DateTime @default(now())
+
+  @@unique([userId, batchId])
+  @@map("batch_enrollments")
+}
+
+model AttendanceSession {
+  id        String        @id @default(uuid())
+  batchId   String
+  batch     Batch         @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  teacherId String
+  teacher   User          @relation("SessionTeacher", fields: [teacherId], references: [id])
+  date      DateTime      @default(now())
+  status    SessionStatus @default(CREATED)
+  startedAt DateTime?
+  stoppedAt DateTime?
+  createdAt DateTime      @default(now())
+  updatedAt DateTime      @updatedAt
+
+  records   AttendanceRecord[]
+
+  @@map("attendance_sessions")
+}
+
+model AttendanceRecord {
+  id               String           @id @default(uuid())
+  sessionId        String
+  session          AttendanceSession @relation(fields: [sessionId], references: [id], onDelete: Cascade)
+  studentId        String
+  student          User             @relation("StudentAttendance", fields: [studentId], references: [id])
+  status           AttendanceStatus @default(PRESENT)
+  markedAt         DateTime         @default(now())
+  correctedById    String?
+  correctedBy      User?            @relation("CorrectionTeacher", fields: [correctedById], references: [id])
+  correctionReason String?
+  updatedAt        DateTime         @updatedAt
+
+  @@unique([sessionId, studentId])
+  @@map("attendance_records")
+}
+
+model Assignment {
+  id          String   @id @default(uuid())
+  batchId     String
+  batch       Batch    @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  teacherId   String
+  teacher     User     @relation("AssignmentTeacher", fields: [teacherId], references: [id])
+  title       String
+  description String?
+  dueDate     DateTime
+  maxMarks    Int
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  submissions AssignmentSubmission[]
+
+  @@map("assignments")
+}
+
+model AssignmentSubmission {
+  id          String    @id @default(uuid())
+  assignmentId String
+  assignment  Assignment @relation(fields: [assignmentId], references: [id], onDelete: Cascade)
+  studentId   String
+  student     User      @relation("SubmissionStudent", fields: [studentId], references: [id])
+  textContent String?
+  filePath    String?
+  fileName    String?
+  fileMime    String?
+  submittedAt DateTime  @default(now())
+  marks       Float?
+  remarks     String?
+  gradedAt    DateTime?
+  gradedById  String?
+  gradedBy    User?     @relation("SubmissionGrader", fields: [gradedById], references: [id])
+  updatedAt   DateTime  @updatedAt
+
+  @@unique([assignmentId, studentId])
+  @@map("assignment_submissions")
+}
+
+model Exam {
+  id          String    @id @default(uuid())
+  batchId     String
+  batch       Batch     @relation(fields: [batchId], references: [id], onDelete: Cascade)
+  teacherId   String
+  teacher     User      @relation("ExamTeacher", fields: [teacherId], references: [id])
+  name        String
+  subject     String
+  examDate    DateTime
+  maxMarks    Int
+  isPublished Boolean   @default(false)
+  publishedAt DateTime?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  marks       ExamMark[]
+
+  @@map("exams")
+}
+
+model ExamMark {
+  id            String   @id @default(uuid())
+  examId        String
+  exam          Exam     @relation(fields: [examId], references: [id], onDelete: Cascade)
+  studentId     String
+  student       User     @relation("StudentExamMark", fields: [studentId], references: [id])
+  marksObtained Float
+  grade         String?
+  remarks       String?
+  isPublished   Boolean  @default(false)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([examId, studentId])
+  @@map("exam_marks")
+}
+
+model AuditLog {
+  id         String      @id @default(uuid())
+  userId     String?
+  user       User?       @relation(fields: [userId], references: [id])
+  action     AuditAction
+  entityType String?
+  entityId   String?
+  details    Json?
+  ipAddress  String?
+  createdAt  DateTime    @default(now())
+
+  @@index([userId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
